@@ -51,6 +51,10 @@ export const AntiCheatGuard: React.FC<AntiCheatGuardProps> = ({
   };
 
   useEffect(() => {
+    if (violationCount < maxViolations) {
+      autoSubmitFiredRef.current = false;
+      return;
+    }
     if (
       active &&
       policy === 'strict_auto_submit' &&

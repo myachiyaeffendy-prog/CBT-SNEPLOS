@@ -52,6 +52,7 @@ export const ExamManager: React.FC<ExamManagerProps> = ({
 
   const [copiedToken, setCopiedToken] = useState(false);
   const [showCreateModal, setShowCreateModal] = useState(false);
+  const [examToDelete, setExamToDelete] = useState<Exam | null>(null);
   const [saveNotice, setSaveNotice] = useState<{
     kind: 'ok' | 'err';
     text: string;
@@ -295,6 +296,25 @@ export const ExamManager: React.FC<ExamManagerProps> = ({
     onDataChanged();
   };
 
+  const handleConfirmDeleteExam = () => {
+    if (!examToDelete) return;
+    const deletedTitle = examToDelete.title;
+    const res = examService.deleteExam(examToDelete.id);
+    setExamToDelete(null);
+    if (res.ok) {
+      const nextExam = res.remainingExams[0];
+      onSelectExam(nextExam?.id || '');
+      if (nextExam) {
+        syncFormFromExam(nextExam);
+      }
+      showToast(
+        'ok',
+        `Sesi "${deletedTitle}" beserta soal dan pesertanya berhasil dihapus.`
+      );
+      onDataChanged();
+    }
+  };
+
   const handleRegenerateToken = () => {
     if (!activeExam) return;
     examService.regenerateExamToken(activeExam.id);
@@ -450,60 +470,80 @@ export const ExamManager: React.FC<ExamManagerProps> = ({
           </div>
 
           <div className="mt-4 space-y-2.5 max-h-80 overflow-y-auto pr-1">
-            {exams.map((ex) => {
-              const selected = ex.id === activeExam?.id;
-              const qCount = examService.getQuestionsByExam(ex.id).length;
-              const sCount = examService.getStudentsByExam(ex.id).length;
-              return (
-                <div
-                  key={ex.id}
-                  onClick={() => handleSelectExamItem(ex)}
-                  role="button"
-                  tabIndex={0}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' || e.key === ' ') {
-                      e.preventDefault();
-                      handleSelectExamItem(ex);
-                    }
-                  }}
-                  className={`w-full text-left p-4 rounded-xl border transition-colors cursor-pointer ${
-                    selected
-                      ? 'border-blue-700 bg-blue-50/50'
-                      : 'border-slate-200 hover:border-slate-300 bg-white'
-                  }`}
-                >
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="font-semibold text-sm text-slate-900">
-                      {ex.title}
-                    </span>
-                    <span
-                      className={`text-xs font-semibold ${
-                        ex.isActive ? 'text-emerald-700' : 'text-slate-500'
-                      }`}
-                    >
-                      {ex.isActive ? 'Aktif' : 'Nonaktif'}
-                    </span>
+            {exams.length === 0 ? (
+              <div className="p-6 text-center border border-dashed border-slate-200 rounded-xl text-xs text-slate-500">
+                Belum ada sesi ujian. Klik tombol <strong>Sesi Ujian Baru</strong> untuk membuat sesi ujian pertama.
+              </div>
+            ) : (
+              exams.map((ex) => {
+                const selected = ex.id === activeExam?.id;
+                const qCount = examService.getQuestionsByExam(ex.id).length;
+                const sCount = examService.getStudentsByExam(ex.id).length;
+                return (
+                  <div
+                    key={ex.id}
+                    onClick={() => handleSelectExamItem(ex)}
+                    role="button"
+                    tabIndex={0}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        handleSelectExamItem(ex);
+                      }
+                    }}
+                    className={`w-full text-left p-4 rounded-xl border transition-colors cursor-pointer ${
+                      selected
+                        ? 'border-blue-700 bg-blue-50/50'
+                        : 'border-slate-200 hover:border-slate-300 bg-white'
+                    }`}
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-semibold text-sm text-slate-900">
+                        {ex.title}
+                      </span>
+                      <div className="flex items-center gap-2">
+                        <span
+                          className={`text-xs font-semibold ${
+                            ex.isActive ? 'text-emerald-700' : 'text-slate-500'
+                          }`}
+                        >
+                          {ex.isActive ? 'Aktif' : 'Nonaktif'}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setExamToDelete(ex);
+                          }}
+                          className="p-1.5 rounded-md text-slate-400 hover:text-red-700 hover:bg-red-50 transition-colors cursor-pointer"
+                          title={`Hapus sesi ${ex.title}`}
+                          aria-label={`Hapus sesi ${ex.title}`}
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                    <div className="mt-1.5 text-xs text-slate-500 flex flex-wrap items-center gap-2">
+                      <span>{ex.subject}</span>
+                      <span aria-hidden="true">·</span>
+                      <span>Kelas {ex.classLevel}</span>
+                      <span aria-hidden="true">·</span>
+                      <span className="font-mono tabular-nums">
+                        {ex.durationMinutes} Menit
+                      </span>
+                      <span aria-hidden="true">·</span>
+                      <span className="font-mono font-semibold text-slate-700">
+                        Token: {ex.token}
+                      </span>
+                      <span aria-hidden="true">·</span>
+                      <span className="font-mono tabular-nums text-blue-700 font-medium">
+                        {qCount} Soal · {sCount} Peserta
+                      </span>
+                    </div>
                   </div>
-                  <div className="mt-1.5 text-xs text-slate-500 flex flex-wrap items-center gap-2">
-                    <span>{ex.subject}</span>
-                    <span aria-hidden="true">·</span>
-                    <span>Kelas {ex.classLevel}</span>
-                    <span aria-hidden="true">·</span>
-                    <span className="font-mono tabular-nums">
-                      {ex.durationMinutes} Menit
-                    </span>
-                    <span aria-hidden="true">·</span>
-                    <span className="font-mono font-semibold text-slate-700">
-                      Token: {ex.token}
-                    </span>
-                    <span aria-hidden="true">·</span>
-                    <span className="font-mono tabular-nums text-blue-700 font-medium">
-                      {qCount} Soal · {sCount} Peserta
-                    </span>
-                  </div>
-                </div>
-              );
-            })}
+                );
+              })
+            )}
           </div>
         </div>
 
@@ -768,15 +808,83 @@ export const ExamManager: React.FC<ExamManagerProps> = ({
           </label>
         </div>
 
-        <div className="mt-5 flex justify-end gap-3">
+        <div className="mt-5 flex flex-wrap items-center justify-between gap-3">
+          {activeExam ? (
+            <button
+              type="button"
+              onClick={() => setExamToDelete(activeExam)}
+              className="px-4 py-2.5 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 text-red-700 text-sm font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <Trash2 className="w-4 h-4" />
+              <span>Hapus Sesi Ini</span>
+            </button>
+          ) : (
+            <div />
+          )}
           <button
             type="submit"
-            className="px-5 py-2.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-sm font-semibold cursor-pointer"
+            disabled={!activeExam}
+            className="px-5 py-2.5 rounded-lg bg-slate-900 hover:bg-slate-800 disabled:opacity-40 text-white text-sm font-semibold cursor-pointer"
           >
             Simpan Perubahan
           </button>
         </div>
       </form>
+
+      {/* Modal Konfirmasi Hapus Sesi Ujian */}
+      {examToDelete && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-[1px] flex items-center justify-center p-4"
+          onClick={() => setExamToDelete(null)}
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="modal-delete-exam-title"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white border border-slate-200 rounded-2xl shadow-2xl w-full max-w-md p-6"
+          >
+            <div className="flex items-start gap-3">
+              <div className="p-2.5 rounded-xl bg-red-50 text-red-600 shrink-0">
+                <Trash2 className="w-5 h-5" />
+              </div>
+              <div>
+                <h3
+                  id="modal-delete-exam-title"
+                  className="text-base font-bold text-slate-900"
+                >
+                  Hapus Sesi Ujian?
+                </h3>
+                <p className="text-xs text-slate-600 mt-1 leading-relaxed">
+                  Sesi <strong>{examToDelete.title}</strong> (Token:{' '}
+                  <code className="font-mono font-semibold">{examToDelete.token}</code>) beserta{' '}
+                  <strong>{examService.getQuestionsByExam(examToDelete.id).length} soal</strong> dan{' '}
+                  <strong>{examService.getStudentsByExam(examToDelete.id).length} akun peserta</strong>{' '}
+                  di dalamnya akan dihapus permanen.
+                </p>
+              </div>
+            </div>
+
+            <div className="mt-6 flex items-center justify-end gap-2.5">
+              <button
+                type="button"
+                onClick={() => setExamToDelete(null)}
+                className="px-4 py-2 rounded-lg border border-slate-300 hover:bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmDeleteExam}
+                className="px-4 py-2 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>Ya, Hapus Sesi</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Modal Dialog: Buat Sesi Ujian Baru */}
       {showCreateModal && (

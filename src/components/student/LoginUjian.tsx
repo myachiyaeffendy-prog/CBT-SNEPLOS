@@ -115,22 +115,18 @@ export const LoginUjian: React.FC<LoginUjianProps> = ({
       return;
     }
 
-    let res = examService.authenticateStudentWithToken(
+    if (isSupabaseActive()) {
+      const pulled = await examService.pullStoreFromSupabase();
+      if (pulled.ok) {
+        setSyncTick((t) => t + 1);
+      }
+    }
+
+    const res = examService.authenticateStudentWithToken(
       fullName,
       studentPassword,
       token
     );
-    if ('error' in res && isSupabaseActive()) {
-      const pulled = await examService.pullStoreFromSupabase();
-      if (pulled.ok) {
-        setSyncTick((t) => t + 1);
-        res = examService.authenticateStudentWithToken(
-          fullName,
-          studentPassword,
-          token
-        );
-      }
-    }
     if ('error' in res) {
       setErrorMsg(res.error);
       return;

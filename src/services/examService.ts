@@ -1069,6 +1069,47 @@ class ExamService {
     }
   }
 
+  public deleteExam(examId: string): { ok: boolean; remainingExams: Exam[] } {
+    const store = this.getStore();
+    const target = store.exams.find((e) => e.id === examId);
+    if (!target) {
+      return { ok: false, remainingExams: store.exams };
+    }
+
+    store.exams = store.exams.filter((e) => e.id !== examId);
+    store.questions = store.questions.filter((q) => q.examId !== examId);
+    store.submissions = store.submissions.filter((s) => s.examId !== examId);
+    store.cheatLogs = store.cheatLogs.filter((l) => l.examId !== examId);
+    store.users = store.users.filter(
+      (u) => !(u.role === 'student' && u.examId === examId)
+    );
+    saveStore(store);
+
+    try {
+      localStorage.removeItem(`${EXAM_BUNDLE_PREFIX}${examId}`);
+    } catch {
+      // Abaikan jika localStorage dibatasi
+    }
+
+    const sb = getSupabaseClient();
+    if (sb) {
+      void (async () => {
+        try {
+          await sb.from('cbt_exams').delete().eq('id', examId);
+          await sb
+            .from('cbt_users')
+            .delete()
+            .eq('role', 'student')
+            .eq('exam_id', examId);
+        } catch {
+          // Abaikan error jaringan latar belakang
+        }
+      })();
+    }
+
+    return { ok: true, remainingExams: [...store.exams] };
+  }
+
   public regenerateExamToken(examId: string): string {
     const store = this.getStore();
     const exam = store.exams.find((e) => e.id === examId);
@@ -1550,7 +1591,100 @@ class ExamService {
         sub.score = null;
       }
       saveStore(store);
+
+      if (isFirebaseConfigured() && firestoreDb) {
+        void setDoc(doc(firestoreDb, 'submissions', sub.id), sub, {
+          merge: true,
+        }).catch(() => {});
+      }
+
+      const sb = getSupabaseClient();
+      if (sb) {
+        void sb
+          .from('cbt_submissions')
+          .upsert(mapSubmissionToRow(sub))
+          .then(() => {}, () => {});
+      }
     }
+  }
+
+  public resetStudentViolations(examId: string, studentId: string): boolean {
+    const store = this.getStore();
+    const subId = `${examId}_${studentId}`;
+    const sub = store.submissions.find((s) => s.id === subId);
+    if (!sub) return false;
+
+    const exam = store.exams.find((e) => e.id === examId);
+    const durationMs = (exam?.durationMinutes || 90) * 60 * 1000;
+    const now = Date.now();
+
+    sub.violationCount = 0;
+    sub.deviceSessionId = '';
+    if (sub.status === 'submitted' || sub.status === 'force_submitted') {
+      sub.status = 'in_progress';
+      sub.submittedAt = null;
+      sub.score = null;
+    }
+    if (!sub.startedAt || now >= sub.startedAt + durationMs - 60000) {
+      sub.startedAt = now;
+    }
+    sub.lastSyncAt = now;
+    saveStore(store);
+
+    if (isFirebaseConfigured() && firestoreDb) {
+      void setDoc(doc(firestoreDb, 'submissions', sub.id), sub, {
+        merge: true,
+      }).catch(() => {});
+    }
+
+    const sb = getSupabaseClient();
+    if (sb) {
+      void sb
+        .from('cbt_submissions')
+        .upsert(mapSubmissionToRow(sub))
+        .then(() => {}, () => {});
+    }
+
+    return true;
+  }
+
+  public resetAllViolationsForExam(examId: string): number {
+    const store = this.getStore();
+    const exam = store.exams.find((e) => e.id === examId);
+    const durationMs = (exam?.durationMinutes || 90) * 60 * 1000;
+    const now = Date.now();
+    const updatedSubs: Submission[] = [];
+
+    for (const sub of store.submissions) {
+      if (sub.examId !== examId) continue;
+      if (sub.violationCount > 0 || sub.status === 'force_submitted') {
+        sub.violationCount = 0;
+        sub.deviceSessionId = '';
+        if (sub.status === 'force_submitted') {
+          sub.status = 'in_progress';
+          sub.submittedAt = null;
+          sub.score = null;
+        }
+        if (!sub.startedAt || now >= sub.startedAt + durationMs - 60000) {
+          sub.startedAt = now;
+        }
+        sub.lastSyncAt = now;
+        updatedSubs.push(sub);
+      }
+    }
+
+    if (updatedSubs.length === 0) return 0;
+    saveStore(store);
+
+    const sb = getSupabaseClient();
+    if (sb) {
+      void sb
+        .from('cbt_submissions')
+        .upsert(updatedSubs.map(mapSubmissionToRow))
+        .then(() => {}, () => {});
+    }
+
+    return updatedSubs.length;
   }
 
   public forceSubmitStudent(examId: string, studentId: string): void {
