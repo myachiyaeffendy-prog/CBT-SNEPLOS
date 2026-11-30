@@ -1,0 +1,134 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 130 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function getUserDoc() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+
+    function isAdmin() {
+      return isSignedIn()
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && getUserDoc().data.role == 'admin';
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidUserPayload(data) {
+      return data.keys().hasAll(['id', 'nisnOrNip', 'nama', 'role'])
+        && data.keys().hasOnly(['id', 'nisnOrNip', 'nama', 'kelas', 'role', 'schoolName'])
+        && isValidId(data.id)
+        && data.nisnOrNip is string && data.nisnOrNip.size() >= 4 && data.nisnOrNip.size() <= 32
+        && data.nama is string && data.nama.size() >= 2 && data.nama.size() <= 120
+        && data.role in ['admin', 'student'];
+    }
+
+    function isValidExamPayload(data) {
+      return data.keys().hasAll(['id', 'title', 'subject', 'durationMinutes', 'kkm', 'token', 'isActive'])
+        && data.title is string && data.title.size() >= 3 && data.title.size() <= 160
+        && data.subject is string && data.subject.size() >= 2 && data.subject.size() <= 80
+        && data.durationMinutes is number && data.durationMinutes >= 5 && data.durationMinutes <= 360
+        && data.kkm is number && data.kkm >= 0 && data.kkm <= 100
+        && data.token is string && data.token.matches('^[A-Z0-9]{6}$')
+        && data.isActive is bool;
+    }
+
+    function isValidSubmissionPayload(data) {
+      return data.keys().hasAll(['id', 'examId', 'studentId', 'status', 'deviceSessionId'])
+        && isValidId(data.id)
+        && isValidId(data.examId)
+        && isValidId(data.studentId)
+        && data.status in ['not_started', 'in_progress', 'submitted', 'force_submitted']
+        && data.deviceSessionId is string && data.deviceSessionId.size() <= 64
+        && (data.violationCount == null || (data.violationCount is number && data.violationCount >= 0 && data.violationCount <= 100));
+    }
+
+    function isValidCheatLogPayload(data) {
+      return data.keys().hasAll(['id', 'examId', 'studentId', 'type', 'timestamp'])
+        && data.keys().hasOnly(['id', 'examId', 'studentId', 'studentName', 'nisn', 'kelas', 'type', 'detail', 'timestamp'])
+        && isValidId(data.id)
+        && isValidId(data.examId)
+        && data.studentId == request.auth.uid
+        && data.type in ['fullscreen_exit', 'tab_switch', 'window_blur', 'shortcut_blocked', 'context_menu']
+        && data.timestamp is number;
+    }
+
+    // 1. Users Collection (PII isolation: only owner or admin)
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(userId) && isAdmin() && isValidUserPayload(request.resource.data);
+      allow update: if isValidId(userId) && isAdmin() && isValidUserPayload(request.resource.data);
+      allow delete: if isValidId(userId) && isAdmin();
+    }
+
+    // 2. Exams Collection & Questions Subcollection
+    match /exams/{examId} {
+      allow get: if isValidId(examId) && isSignedIn() && (isAdmin() || resource.data.isActive == true);
+      allow list: if isAdmin() || (isSignedIn() && resource.data.isActive == true);
+      allow create, update: if isValidId(examId) && isAdmin() && isValidExamPayload(request.resource.data);
+      allow delete: if isValidId(examId) && isAdmin();
+
+      match /questions/{questionId} {
+        allow get: if isValidId(questionId) && isSignedIn() && (
+          isAdmin() || get(/databases/$(database)/documents/exams/$(examId)).data.isActive == true
+        );
+        allow list: if isSignedIn() && (
+          isAdmin() || get(/databases/$(database)/documents/exams/$(examId)).data.isActive == true
+        );
+        allow create, update, delete: if isValidId(questionId) && isAdmin();
+      }
+
+      // Kunci jawaban terpisah khusus admin (opsional untuk penilaian sisi server/Cloud Function)
+      match /answer_keys/{questionId} {
+        allow read, write: if isValidId(questionId) && isAdmin();
+      }
+    }
+
+    // 3. Submissions Collection (Student owns their document, Admin controls all)
+    match /submissions/{submissionId} {
+      allow get: if isValidId(submissionId) && isSignedIn() && (
+        isAdmin() || resource.data.studentId == request.auth.uid
+      );
+      allow list: if isAdmin() || (isSignedIn() && resource.data.studentId == request.auth.uid);
+
+      allow create: if isValidId(submissionId)
+        && isSignedIn()
+        && request.resource.data.studentId == request.auth.uid
+        && isValidSubmissionPayload(request.resource.data);
+
+      allow update: if isValidId(submissionId) && isSignedIn() && (
+        isAdmin()
+        || (
+          resource.data.studentId == request.auth.uid
+          && resource.data.status in ['not_started', 'in_progress']
+          && request.resource.data.studentId == resource.data.studentId
+          && request.resource.data.examId == resource.data.examId
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'answers', 'doubtfulIds', 'lastSyncAt', 'status', 'submittedAt', 'violationCount', 'score'
+          ])
+          && isValidSubmissionPayload(request.resource.data)
+        )
+      );
+
+      allow delete: if isValidId(submissionId) && isAdmin();
+    }
+
+    // 4. Cheat Logs Collection (Append-only from student, readable by admin)
+    match /cheat_logs/{logId} {
+      allow get, list: if isAdmin();
+      allow create: if isValidId(logId) && isSignedIn() && isValidCheatLogPayload(request.resource.data);
+      allow update, delete: if isAdmin();
+    }
+  }
+}

@@ -1,0 +1,8 @@
+{
+  "name": "UjianKu CBT",
+  "description": "Aplikasi Computer Based Test (CBT) Online untuk Sekolah dan Madrasah dengan dukungan rumus KaTeX, kompresi gambar, impor/ekspor Excel, live monitoring proktor, dan proteksi anti-kecurangan.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
