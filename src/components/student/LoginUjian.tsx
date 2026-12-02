@@ -31,7 +31,7 @@ export const LoginUjian: React.FC<LoginUjianProps> = ({
   onStudentAuthenticated,
   onAdminAuthenticated,
 }) => {
-  const [roleMode, setRoleMode] = useState<'student' | 'admin'>('student');
+  const [roleMode, setRoleMode] = useState<'student' | 'guru' | 'admin'>('student');
   const [syncTick, setSyncTick] = useState(0);
 
   // Student form state (Nama Lengkap + Kata Sandi + Token Ujian)
@@ -41,7 +41,7 @@ export const LoginUjian: React.FC<LoginUjianProps> = ({
   const [token, setToken] = useState('');
   const [lookupState, setLookupState] = useState<NameLookupState>(null);
 
-  // Admin / Proktor form state
+  // Guru & Proktor form state
   const [nip, setNip] = useState('');
   const [adminPassword, setAdminPassword] = useState('');
   const [showAdminPass, setShowAdminPass] = useState(false);
@@ -134,15 +134,17 @@ export const LoginUjian: React.FC<LoginUjianProps> = ({
     onStudentAuthenticated(res.user, res.exam);
   };
 
-  const handleAdminSubmit = async (e: React.FormEvent) => {
+  const handleStaffSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (roleMode === 'student') return;
     setErrorMsg('');
     setIsAuthenticatingAdmin(true);
 
     try {
-      const res = await examService.authenticateAdminWithSync(
+      const res = await examService.authenticateStaffWithSync(
         nip,
-        adminPassword
+        adminPassword,
+        roleMode
       );
       if (!res.ok) {
         setErrorMsg(res.error);
@@ -185,6 +187,20 @@ export const LoginUjian: React.FC<LoginUjianProps> = ({
             <button
               type="button"
               onClick={() => {
+                setRoleMode('guru');
+                setErrorMsg('');
+              }}
+              className={`whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                roleMode === 'guru'
+                  ? theme.navLinkActiveClass
+                  : theme.navLinkIdleClass
+              }`}
+            >
+              Portal Guru
+            </button>
+            <button
+              type="button"
+              onClick={() => {
                 setRoleMode('admin');
                 setErrorMsg('');
               }}
@@ -202,12 +218,22 @@ export const LoginUjian: React.FC<LoginUjianProps> = ({
             <button
               type="button"
               onClick={() => {
-                setRoleMode(roleMode === 'student' ? 'admin' : 'student');
+                setRoleMode(
+                  roleMode === 'student'
+                    ? 'guru'
+                    : roleMode === 'guru'
+                      ? 'admin'
+                      : 'student'
+                );
                 setErrorMsg('');
               }}
               className={`px-4 py-2 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${theme.headerSwitchBtnClass}`}
             >
-              {roleMode === 'student' ? 'Masuk Proktor' : 'Masuk Siswa'}
+              {roleMode === 'student'
+                ? 'Masuk Guru'
+                : roleMode === 'guru'
+                  ? 'Masuk Proktor'
+                  : 'Masuk Siswa'}
             </button>
           </div>
         </div>
@@ -280,8 +306,10 @@ export const LoginUjian: React.FC<LoginUjianProps> = ({
             >
               <div className={`font-semibold ${theme.heroGuideTitleClass}`}>
                 {roleMode === 'student'
-                  ? 'Petunjuk Masuk Peserta Ujian'
-                  : 'Akses Manajemen Proktor & Guru'}
+                  ? 'Petunjuk Masuk Peserta Ujian (Siswa)'
+                  : roleMode === 'guru'
+                    ? 'Akses Role Guru (Khusus Kelas Binaan)'
+                    : 'Akses Penuh Administrator / Proktor'}
               </div>
               <p className={`leading-relaxed ${theme.heroGuideTextClass}`}>
                 {roleMode === 'student' ? (
@@ -291,22 +319,28 @@ export const LoginUjian: React.FC<LoginUjianProps> = ({
                     otomatis, lalu masukkan <strong>Token Ujian</strong> 6
                     karakter dari Proktor.
                   </>
+                ) : roleMode === 'guru' ? (
+                  <>
+                    Masuk menggunakan ID/NIP Guru untuk mengelola sesi ujian,
+                    bank soal, pemantauan langsung, serta rekap nilai khusus
+                    untuk <strong>kelas binaan Anda</strong>.
+                  </>
                 ) : (
                   <>
-                    Gunakan kredensial Proktor untuk mengelola sesi ujian,
-                    token aktif, bank soal KaTeX, pemantauan peserta langsung,
-                    serta tema halaman login ini.
+                    Gunakan kredensial Proktor untuk akses penuh ke seluruh
+                    kelas, manajemen akun Guru, pengaturan sekolah, tema
+                    halaman login, dan integrasi database Supabase.
                   </>
                 )}
               </p>
             </div>
           </section>
 
-          {/* Kolom Kanan: Form Autentikasi Peserta & Proktor */}
+          {/* Kolom Kanan: Form Autentikasi Siswa, Guru & Proktor */}
           <section
             className={`lg:col-span-6 rounded-2xl p-7 sm:p-9 flex flex-col justify-center ${theme.authCardClass}`}
           >
-            {/* Identitas Logo & Nama Sekolah/Madrasah (Tampil untuk Role Peserta & Role Proktor) */}
+            {/* Identitas Logo & Nama Sekolah/Madrasah */}
             <div
               className={`flex items-center gap-3.5 pb-5 mb-5 border-b ${theme.authDividerClass}`}
             >
@@ -325,15 +359,17 @@ export const LoginUjian: React.FC<LoginUjianProps> = ({
                   className={`text-xs truncate mt-0.5 ${theme.authSubtitleClass}`}
                 >
                   {roleMode === 'student'
-                    ? 'Masuk Peserta Ujian'
-                    : 'Masuk Administrator / Proktor'}{' '}
+                    ? 'Masuk Peserta Ujian (Siswa)'
+                    : roleMode === 'guru'
+                      ? 'Masuk Guru (Akses per Kelas)'
+                      : 'Masuk Administrator / Proktor'}{' '}
                   · TP {schoolSettings.academicYear}
                 </div>
               </div>
             </div>
 
             <div
-              className={`flex items-center gap-1 p-1 rounded-xl mb-6 ${theme.tabContainerClass}`}
+              className={`grid grid-cols-3 gap-1 p-1 rounded-xl mb-6 ${theme.tabContainerClass}`}
             >
               <button
                 type="button"
@@ -341,13 +377,27 @@ export const LoginUjian: React.FC<LoginUjianProps> = ({
                   setRoleMode('student');
                   setErrorMsg('');
                 }}
-                className={`flex-1 py-2 px-3 text-xs sm:text-sm font-semibold rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
+                className={`py-2 px-2 text-xs sm:text-sm font-semibold rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
                   roleMode === 'student'
                     ? theme.tabActiveClass
                     : theme.tabInactiveClass
                 }`}
               >
-                Peserta Ujian (Siswa)
+                Siswa
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setRoleMode('guru');
+                  setErrorMsg('');
+                }}
+                className={`py-2 px-2 text-xs sm:text-sm font-semibold rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
+                  roleMode === 'guru'
+                    ? theme.tabActiveClass
+                    : theme.tabInactiveClass
+                }`}
+              >
+                Guru
               </button>
               <button
                 type="button"
@@ -355,13 +405,13 @@ export const LoginUjian: React.FC<LoginUjianProps> = ({
                   setRoleMode('admin');
                   setErrorMsg('');
                 }}
-                className={`flex-1 py-2 px-3 text-xs sm:text-sm font-semibold rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
+                className={`py-2 px-2 text-xs sm:text-sm font-semibold rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
                   roleMode === 'admin'
                     ? theme.tabActiveClass
                     : theme.tabInactiveClass
                 }`}
               >
-                Proktor &amp; Guru
+                Proktor
               </button>
             </div>
 
@@ -500,20 +550,24 @@ export const LoginUjian: React.FC<LoginUjianProps> = ({
                 </button>
               </form>
             ) : (
-              <form onSubmit={handleAdminSubmit} className="space-y-4">
+              <form onSubmit={handleStaffSubmit} className="space-y-4">
                 <div>
                   <label
                     htmlFor="admin-nip"
                     className={`block text-sm font-medium mb-1.5 ${theme.labelClass}`}
                   >
-                    ID Proktor / NIP Guru
+                    {roleMode === 'guru' ? 'ID / NIP Guru' : 'ID Proktor / NIP'}
                   </label>
                   <input
                     id="admin-nip"
                     type="text"
                     value={nip}
                     onChange={(e) => setNip(e.target.value)}
-                    placeholder="Masukkan ID Proktor / NIP"
+                    placeholder={
+                      roleMode === 'guru'
+                        ? 'Masukkan ID atau NIP Guru'
+                        : 'Masukkan ID Proktor / NIP'
+                    }
                     className={`w-full px-4 py-2.5 text-sm font-mono border rounded-lg focus:outline-none transition-colors ${theme.inputClass}`}
                     autoComplete="username"
                   />
@@ -524,7 +578,9 @@ export const LoginUjian: React.FC<LoginUjianProps> = ({
                     htmlFor="admin-pass"
                     className={`block text-sm font-medium mb-1.5 ${theme.labelClass}`}
                   >
-                    Kata Sandi Administrator
+                    {roleMode === 'guru'
+                      ? 'Kata Sandi Guru'
+                      : 'Kata Sandi Proktor'}
                   </label>
                   <div className="relative">
                     <input
@@ -532,7 +588,11 @@ export const LoginUjian: React.FC<LoginUjianProps> = ({
                       type={showAdminPass ? 'text' : 'password'}
                       value={adminPassword}
                       onChange={(e) => setAdminPassword(e.target.value)}
-                      placeholder="Masukkan kata sandi proktor"
+                      placeholder={
+                        roleMode === 'guru'
+                          ? 'Masukkan kata sandi guru'
+                          : 'Masukkan kata sandi proktor'
+                      }
                       className={`w-full pl-4 pr-10 py-2.5 text-sm border rounded-lg focus:outline-none transition-colors ${theme.inputClass}`}
                       autoComplete="current-password"
                     />
@@ -540,7 +600,7 @@ export const LoginUjian: React.FC<LoginUjianProps> = ({
                       type="button"
                       onClick={() => setShowAdminPass((s) => !s)}
                       className={`absolute right-3 top-1/2 -translate-y-1/2 cursor-pointer ${theme.inputIconClass} hover:opacity-80`}
-                      aria-label="Tampilkan atau sembunyikan kata sandi proktor"
+                      aria-label="Tampilkan atau sembunyikan kata sandi"
                     >
                       {showAdminPass ? (
                         <EyeOff className="w-4 h-4" />
@@ -559,7 +619,9 @@ export const LoginUjian: React.FC<LoginUjianProps> = ({
                   <span>
                     {isAuthenticatingAdmin
                       ? 'Memverifikasi Akun...'
-                      : 'Masuk Dashboard Proktor'}
+                      : roleMode === 'guru'
+                        ? 'Masuk Dashboard Guru'
+                        : 'Masuk Dashboard Proktor'}
                   </span>
                   <ArrowRight className="w-4 h-4" />
                 </button>

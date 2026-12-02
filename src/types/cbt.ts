@@ -1,4 +1,4 @@
-export type UserRole = 'admin' | 'student';
+export type UserRole = 'admin' | 'guru' | 'student';
 
 export type QuestionType =
   | 'pg'

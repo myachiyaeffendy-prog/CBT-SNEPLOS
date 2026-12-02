@@ -18,6 +18,7 @@ interface LiveMonitorProps {
   totalQuestions: number;
   roster: Submission[];
   cheatLogs: CheatLog[];
+  teacherClass?: string;
   onDataChanged: () => void;
 }
 
@@ -33,6 +34,7 @@ export const LiveMonitor: React.FC<LiveMonitorProps> = ({
   totalQuestions,
   roster,
   cheatLogs,
+  teacherClass,
   onDataChanged,
 }) => {
   const [filter, setFilter] = useState<StatusFilter>('all');
@@ -181,7 +183,13 @@ export const LiveMonitor: React.FC<LiveMonitorProps> = ({
               <button
                 type="button"
                 onClick={() => {
-                  const totalReset = examService.resetAllViolationsForExam(examId);
+                  const allowedIds = teacherClass
+                    ? new Set(roster.map((r) => r.studentId))
+                    : undefined;
+                  const totalReset = examService.resetAllViolationsForExam(
+                    examId,
+                    allowedIds
+                  );
                   if (totalReset > 0) {
                     showMonitorNotice(
                       `Pelanggaran ${totalReset} peserta direset ke 0x. Siswa dapat login kembali dan melanjutkan pengerjaan soal.`

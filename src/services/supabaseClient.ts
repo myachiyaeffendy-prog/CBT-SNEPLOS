@@ -371,13 +371,16 @@ export function mapUserToLegacyRow(u: User) {
 }
 
 export function mapRowToUser(row: Record<string, unknown>): User {
+  const rawRole = String(row.role || '').trim().toLowerCase();
+  const role: User['role'] =
+    rawRole === 'admin' ? 'admin' : rawRole === 'guru' ? 'guru' : 'student';
   return {
     id: String(row.id),
     nisnOrNip: String(row.nisn_or_nip),
     nama: String(row.nama),
     kelas: String(row.kelas || ''),
     password: String(row.password_hash || ''),
-    role: (row.role === 'admin' ? 'admin' : 'student'),
+    role,
     schoolName: String(row.school_name || ''),
     examId: row.exam_id ? String(row.exam_id) : undefined,
   };

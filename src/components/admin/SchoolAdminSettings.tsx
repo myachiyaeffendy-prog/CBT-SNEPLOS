@@ -10,6 +10,9 @@ import {
   AlertCircle,
   Palette,
   Check,
+  GraduationCap,
+  UserPlus,
+  Edit3,
 } from 'lucide-react';
 import { examService } from '../../services/examService';
 import { compressQuestionImage } from '../../utils/imageCompressor';
@@ -42,6 +45,16 @@ export const SchoolAdminSettings: React.FC<SchoolAdminSettingsProps> = ({
   const [adminNama, setAdminNama] = useState(adminUser.nama);
   const [adminNip, setAdminNip] = useState(adminUser.nisnOrNip);
   const [adminNewPassword, setAdminNewPassword] = useState('');
+
+  // Manajemen Akun Guru (khusus Proktor)
+  const [guruList, setGuruList] = useState<User[]>(() =>
+    examService.getGuruUsers()
+  );
+  const [editingGuruId, setEditingGuruId] = useState<string | null>(null);
+  const [guruNama, setGuruNama] = useState('');
+  const [guruNip, setGuruNip] = useState('');
+  const [guruKelas, setGuruKelas] = useState('');
+  const [guruPassword, setGuruPassword] = useState('');
 
   const [feedback, setFeedback] = useState<{
     kind: 'ok' | 'err';
@@ -147,6 +160,59 @@ export const SchoolAdminSettings: React.FC<SchoolAdminSettingsProps> = ({
       });
       onDataChanged();
     }
+  };
+
+  const resetGuruForm = () => {
+    setEditingGuruId(null);
+    setGuruNama('');
+    setGuruNip('');
+    setGuruKelas('');
+    setGuruPassword('');
+  };
+
+  const handleSaveGuru = (e: React.FormEvent) => {
+    e.preventDefault();
+    const res = examService.saveGuruUser({
+      id: editingGuruId || undefined,
+      nama: guruNama,
+      nisnOrNip: guruNip,
+      kelas: guruKelas,
+      password: guruPassword,
+    });
+    if (!res.ok) {
+      setFeedback({ kind: 'err', text: res.error });
+      return;
+    }
+    setGuruList(examService.getGuruUsers());
+    setFeedback({
+      kind: 'ok',
+      text: editingGuruId
+        ? `Akun Guru "${res.user.nama}" (Kelas ${res.user.kelas}) berhasil diperbarui.`
+        : `Akun Guru "${res.user.nama}" (Kelas ${res.user.kelas}) berhasil ditambahkan.`,
+    });
+    resetGuruForm();
+    onDataChanged();
+  };
+
+  const handleEditGuru = (guru: User) => {
+    setEditingGuruId(guru.id);
+    setGuruNama(guru.nama);
+    setGuruNip(guru.nisnOrNip);
+    setGuruKelas(guru.kelas);
+    setGuruPassword('');
+  };
+
+  const handleDeleteGuru = (guru: User) => {
+    examService.deleteGuruUser(guru.id);
+    setGuruList(examService.getGuruUsers());
+    if (editingGuruId === guru.id) {
+      resetGuruForm();
+    }
+    setFeedback({
+      kind: 'ok',
+      text: `Akun Guru "${guru.nama}" telah dihapus.`,
+    });
+    onDataChanged();
   };
 
   return (
@@ -432,7 +498,7 @@ export const SchoolAdminSettings: React.FC<SchoolAdminSettingsProps> = ({
                       <div
                         className={`text-[10px] truncate ${activeTheme.authSubtitleClass}`}
                       >
-                        Siswa · Proktor
+                        Siswa · Guru · Proktor
                       </div>
                     </div>
                   </div>
@@ -537,6 +603,197 @@ export const SchoolAdminSettings: React.FC<SchoolAdminSettingsProps> = ({
           </button>
         </div>
       </form>
+
+      {/* Manajemen Akun Guru (Akses Khusus per Kelas) */}
+      <section className="bg-white border border-slate-200 rounded-xl p-6 space-y-5">
+        <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-100">
+          <div className="flex items-center gap-2">
+            <GraduationCap className="w-4 h-4 text-blue-700" />
+            <div>
+              <h2 className="text-base font-bold text-slate-900">
+                Manajemen Akun Guru (Akses Khusus per Kelas)
+              </h2>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Akun Guru hanya dapat mengakses sesi ujian, peserta, live
+                monitoring, bank soal, dan rekap nilai yang sesuai dengan{' '}
+                <strong>Kelas Binaan</strong> yang ditetapkan di sini.
+              </p>
+            </div>
+          </div>
+          <span className="text-xs font-mono font-semibold text-slate-600">
+            {guruList.length} Akun Guru
+          </span>
+        </div>
+
+        <form onSubmit={handleSaveGuru} className="space-y-4">
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3">
+            <div>
+              <label
+                htmlFor="guru-nama-input"
+                className="block text-xs font-semibold text-slate-700 mb-1"
+              >
+                Nama Lengkap Guru
+              </label>
+              <input
+                id="guru-nama-input"
+                type="text"
+                required
+                value={guruNama}
+                onChange={(e) => setGuruNama(e.target.value)}
+                placeholder="Contoh: Ibu Ratna Sari, M.Pd."
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="guru-nip-input"
+                className="block text-xs font-semibold text-slate-700 mb-1"
+              >
+                ID / NIP Login Guru
+              </label>
+              <input
+                id="guru-nip-input"
+                type="text"
+                required
+                value={guruNip}
+                onChange={(e) => setGuruNip(e.target.value)}
+                placeholder="Contoh: GURU01 / NIP"
+                className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-lg"
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="guru-kelas-input"
+                className="block text-xs font-semibold text-slate-700 mb-1"
+              >
+                Kelas Binaan (bisa pisah koma)
+              </label>
+              <input
+                id="guru-kelas-input"
+                type="text"
+                required
+                value={guruKelas}
+                onChange={(e) => setGuruKelas(e.target.value)}
+                placeholder="Contoh: XII IPA 1"
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="guru-pass-input"
+                className="block text-xs font-semibold text-slate-700 mb-1"
+              >
+                {editingGuruId ? 'Kata Sandi Baru (Opsional)' : 'Kata Sandi Login'}
+              </label>
+              <input
+                id="guru-pass-input"
+                type="text"
+                required={!editingGuruId}
+                value={guruPassword}
+                onChange={(e) => setGuruPassword(e.target.value)}
+                placeholder={
+                  editingGuruId ? 'Kosongkan jika tetap' : 'Contoh: guru123'
+                }
+                className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-lg"
+              />
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            {editingGuruId && (
+              <button
+                type="button"
+                onClick={resetGuruForm}
+                className="px-4 py-2 rounded-lg border border-slate-300 hover:bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer"
+              >
+                Batal Edit
+              </button>
+            )}
+            <button
+              type="submit"
+              className="px-4 py-2 rounded-lg bg-blue-700 hover:bg-blue-800 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              {editingGuruId ? (
+                <>
+                  <Save className="w-3.5 h-3.5" />
+                  <span>Simpan Perubahan Guru</span>
+                </>
+              ) : (
+                <>
+                  <UserPlus className="w-3.5 h-3.5" />
+                  <span>Tambah Akun Guru</span>
+                </>
+              )}
+            </button>
+          </div>
+        </form>
+
+        <div className="overflow-x-auto">
+          <table className="w-full text-left border-collapse text-sm">
+            <thead>
+              <tr className="border-b border-slate-200 text-xs text-slate-500">
+                <th className="py-2.5 pr-4 font-semibold">ID / NIP</th>
+                <th className="py-2.5 pr-4 font-semibold">Nama Guru</th>
+                <th className="py-2.5 pr-4 font-semibold">Kelas Binaan</th>
+                <th className="py-2.5 pr-4 font-semibold">Kata Sandi</th>
+                <th className="py-2.5 font-semibold text-right">Aksi</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {guruList.length === 0 ? (
+                <tr>
+                  <td
+                    colSpan={5}
+                    className="py-6 text-center text-xs text-slate-500"
+                  >
+                    Belum ada akun Guru terdaftar. Tambahkan akun Guru di atas.
+                  </td>
+                </tr>
+              ) : (
+                guruList.map((guru) => (
+                  <tr key={guru.id} className="hover:bg-slate-50">
+                    <td className="py-2.5 pr-4 font-mono text-xs font-semibold text-slate-800">
+                      {guru.nisnOrNip}
+                    </td>
+                    <td className="py-2.5 pr-4 font-medium text-slate-900">
+                      {guru.nama}
+                    </td>
+                    <td className="py-2.5 pr-4 text-xs font-semibold text-blue-800">
+                      {guru.kelas}
+                    </td>
+                    <td className="py-2.5 pr-4 font-mono text-xs text-slate-600">
+                      {guru.password}
+                    </td>
+                    <td className="py-2.5 text-right">
+                      <div className="inline-flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => handleEditGuru(guru)}
+                          className="px-2.5 py-1 rounded-md border border-slate-200 hover:bg-slate-100 text-xs font-semibold text-slate-700 inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <Edit3 className="w-3 h-3" />
+                          <span>Edit</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteGuru(guru)}
+                          className="px-2.5 py-1 rounded-md border border-red-200 hover:bg-red-50 text-xs font-semibold text-red-700 inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                          <span>Hapus</span>
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+      </section>
     </div>
   );
 };

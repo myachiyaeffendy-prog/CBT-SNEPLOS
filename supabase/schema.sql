@@ -17,14 +17,14 @@ CREATE TABLE IF NOT EXISTS public.cbt_settings (
 
 ALTER TABLE public.cbt_settings ADD COLUMN IF NOT EXISTS login_theme TEXT NOT NULL DEFAULT 'academic_blue';
 
--- 1. Tabel Pengguna (Admin/Proktor & Siswa Peserta Ujian per Sesi)
+-- 1. Tabel Pengguna (Proktor, Guru per Kelas & Siswa Peserta Ujian per Sesi)
 CREATE TABLE IF NOT EXISTS public.cbt_users (
   id TEXT PRIMARY KEY,
   nisn_or_nip TEXT NOT NULL,
   nama TEXT NOT NULL,
   kelas TEXT NOT NULL DEFAULT '',
   password_hash TEXT NOT NULL,
-  role TEXT NOT NULL CHECK (role IN ('admin', 'student')),
+  role TEXT NOT NULL CHECK (role IN ('admin', 'guru', 'student')),
   school_name TEXT NOT NULL DEFAULT '',
   exam_id TEXT,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
@@ -33,6 +33,9 @@ CREATE TABLE IF NOT EXISTS public.cbt_users (
 
 ALTER TABLE public.cbt_users ADD COLUMN IF NOT EXISTS exam_id TEXT;
 ALTER TABLE public.cbt_users DROP CONSTRAINT IF EXISTS cbt_users_nisn_or_nip_key;
+ALTER TABLE public.cbt_users DROP CONSTRAINT IF EXISTS cbt_users_role_check;
+ALTER TABLE public.cbt_users ADD CONSTRAINT cbt_users_role_check
+  CHECK (role IN ('admin', 'guru', 'student'));
 
 CREATE INDEX IF NOT EXISTS idx_cbt_users_role ON public.cbt_users (role);
 CREATE INDEX IF NOT EXISTS idx_cbt_users_nisn ON public.cbt_users (nisn_or_nip);

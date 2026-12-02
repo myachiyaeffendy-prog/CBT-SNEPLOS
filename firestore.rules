@@ -30,7 +30,7 @@ service cloud.firestore {
         && isValidId(data.id)
         && data.nisnOrNip is string && data.nisnOrNip.size() >= 4 && data.nisnOrNip.size() <= 32
         && data.nama is string && data.nama.size() >= 2 && data.nama.size() <= 120
-        && data.role in ['admin', 'student'];
+        && data.role in ['admin', 'guru', 'student'];
     }
 
     function isValidExamPayload(data) {

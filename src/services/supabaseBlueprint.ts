@@ -34,15 +34,15 @@ export const RELATIONAL_SCHEMA_SPECS: RelationalTableSpec[] = [
     tableName: 'cbt_users',
     title: '1. Tabel Pengguna (cbt_users)',
     description:
-      'Menyimpan akun Proktor/Guru dan Siswa Peserta Ujian per sesi ujian beserta identitas sekolah dan NISN/NIP.',
+      'Menyimpan akun Proktor, Guru (akses khusus per kelas), dan Siswa Peserta Ujian per sesi ujian beserta identitas sekolah dan NISN/NIP.',
     indexes: ['idx_cbt_users_role (role)', 'idx_cbt_users_nisn (nisn_or_nip)', 'idx_cbt_users_exam (exam_id, nisn_or_nip)'],
     columns: [
       { name: 'id', type: 'TEXT', constraint: 'PRIMARY KEY', description: 'ID unik pengguna' },
-      { name: 'nisn_or_nip', type: 'TEXT', constraint: 'NOT NULL', description: 'Nomor peserta/NISN atau NIP proktor' },
+      { name: 'nisn_or_nip', type: 'TEXT', constraint: 'NOT NULL', description: 'Nomor peserta/NISN atau NIP proktor/guru' },
       { name: 'nama', type: 'TEXT', constraint: 'NOT NULL', description: 'Nama lengkap pengguna' },
-      { name: 'kelas', type: 'TEXT', constraint: 'NOT NULL', description: 'Rombel kelas siswa atau unit guru' },
-      { name: 'password_hash', type: 'TEXT', constraint: 'NOT NULL', description: 'Kredensial masuk peserta/admin' },
-      { name: 'role', type: 'TEXT', constraint: "CHECK ('admin'|'student')", description: 'Peran akses sistem' },
+      { name: 'kelas', type: 'TEXT', constraint: 'NOT NULL', description: 'Rombel kelas siswa atau kelas binaan guru' },
+      { name: 'password_hash', type: 'TEXT', constraint: 'NOT NULL', description: 'Kredensial masuk peserta/guru/proktor' },
+      { name: 'role', type: 'TEXT', constraint: "CHECK ('admin'|'guru'|'student')", description: 'Peran akses sistem' },
       { name: 'school_name', type: 'TEXT', constraint: 'NOT NULL', description: 'Nama sekolah atau madrasah' },
       { name: 'exam_id', type: 'TEXT', constraint: 'NULLABLE', description: 'ID sesi ujian khusus peserta' },
     ],
@@ -142,7 +142,7 @@ CREATE TABLE IF NOT EXISTS public.cbt_users (
   nama TEXT NOT NULL,
   kelas TEXT NOT NULL DEFAULT '',
   password_hash TEXT NOT NULL,
-  role TEXT NOT NULL CHECK (role IN ('admin', 'student')),
+  role TEXT NOT NULL CHECK (role IN ('admin', 'guru', 'student')),
   school_name TEXT NOT NULL DEFAULT '',
   exam_id TEXT,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
@@ -151,6 +151,9 @@ CREATE TABLE IF NOT EXISTS public.cbt_users (
 
 ALTER TABLE public.cbt_users ADD COLUMN IF NOT EXISTS exam_id TEXT;
 ALTER TABLE public.cbt_users DROP CONSTRAINT IF EXISTS cbt_users_nisn_or_nip_key;
+ALTER TABLE public.cbt_users DROP CONSTRAINT IF EXISTS cbt_users_role_check;
+ALTER TABLE public.cbt_users ADD CONSTRAINT cbt_users_role_check
+  CHECK (role IN ('admin', 'guru', 'student'));
 
 CREATE INDEX IF NOT EXISTS idx_cbt_users_role ON public.cbt_users (role);
 CREATE INDEX IF NOT EXISTS idx_cbt_users_nisn ON public.cbt_users (nisn_or_nip);

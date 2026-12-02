@@ -22,11 +22,17 @@ import {
   exportMembersToExcel,
   parseMembersFromExcel,
 } from '../../utils/excelHelper';
+import {
+  canTeacherDeleteExam,
+  matchesTeacherClass,
+  normalizeClassList,
+} from '../../utils/roleAccess';
 import type { AntiCheatPolicy, Exam, User } from '../../types/cbt';
 
 interface ExamManagerProps {
   exams: Exam[];
   selectedExamId: string;
+  teacherClass?: string;
   onSelectExam: (examId: string) => void;
   onOpenQuestions: (examId: string) => void;
   onOpenMonitor: (examId: string) => void;
@@ -36,19 +42,33 @@ interface ExamManagerProps {
 export const ExamManager: React.FC<ExamManagerProps> = ({
   exams,
   selectedExamId,
+  teacherClass,
   onSelectExam,
   onOpenQuestions,
   onOpenMonitor,
   onDataChanged,
 }) => {
+  const teacherClasses = normalizeClassList(teacherClass);
+  const primaryTeacherClass = teacherClasses[0] || '';
+
   const activeExam = exams.find((e) => e.id === selectedExamId) || exams[0];
   const schoolSettings = examService.getSchoolSettings();
-  const students = activeExam
+  const rawStudents = activeExam
     ? examService.getStudentsByExam(activeExam.id)
     : [];
+  const students = teacherClass
+    ? rawStudents.filter((s) => matchesTeacherClass(teacherClass, s.kelas))
+    : rawStudents;
   const activeQuestionCount = activeExam
     ? examService.getQuestionsByExam(activeExam.id).length
     : 0;
+  const canDeleteExam = (ex: Exam) =>
+    !teacherClass ||
+    canTeacherDeleteExam(
+      teacherClass,
+      ex,
+      examService.getStudentsByExam(ex.id)
+    );
 
   const [copiedToken, setCopiedToken] = useState(false);
   const [showCreateModal, setShowCreateModal] = useState(false);
@@ -96,7 +116,9 @@ export const ExamManager: React.FC<ExamManagerProps> = ({
   // Form state khusus modal Buat Sesi Ujian Baru
   const [newTitle, setNewTitle] = useState('');
   const [newSubject, setNewSubject] = useState('');
-  const [newClassLevel, setNewClassLevel] = useState('XII IPA');
+  const [newClassLevel, setNewClassLevel] = useState(
+    primaryTeacherClass || 'XII IPA'
+  );
   const [newSchoolName, setNewSchoolName] = useState(schoolSettings.schoolName);
   const [newDurationMinutes, setNewDurationMinutes] = useState(90);
   const [newKkm, setNewKkm] = useState(75);
@@ -118,7 +140,7 @@ export const ExamManager: React.FC<ExamManagerProps> = ({
   const [newStuName, setNewStuName] = useState('');
   const [newStuNisn, setNewStuNisn] = useState('');
   const [newStuClass, setNewStuClass] = useState(
-    activeExam?.classLevel || 'XII IPA 1'
+    primaryTeacherClass || activeExam?.classLevel || 'XII IPA 1'
   );
   const [newStuPass, setNewStuPass] = useState('');
   const [autoGenCount, setAutoGenCount] = useState(5);
@@ -150,7 +172,11 @@ export const ExamManager: React.FC<ExamManagerProps> = ({
     setAntiCheatPolicy(ex.antiCheatPolicy);
     setMaxViolations(ex.maxViolations);
     setIsActive(ex.isActive);
-    setNewStuClass(ex.classLevel || 'XII IPA 1');
+    setNewStuClass(
+      teacherClass
+        ? primaryTeacherClass || 'XII IPA 1'
+        : ex.classLevel || 'XII IPA 1'
+    );
   };
 
   useEffect(() => {
@@ -180,7 +206,7 @@ export const ExamManager: React.FC<ExamManagerProps> = ({
     const latestSchool = examService.getSchoolSettings().schoolName;
     setNewTitle('');
     setNewSubject('');
-    setNewClassLevel('XII IPA');
+    setNewClassLevel(primaryTeacherClass || 'XII IPA');
     setNewSchoolName(latestSchool);
     setNewDurationMinutes(90);
     setNewKkm(75);
@@ -201,11 +227,17 @@ export const ExamManager: React.FC<ExamManagerProps> = ({
     e.preventDefault();
     if (!newTitle.trim() || !newSubject.trim()) return;
 
+    const effectiveClassLevel = teacherClass
+      ? teacherClasses.includes(newClassLevel.trim())
+        ? newClassLevel.trim()
+        : primaryTeacherClass || 'Umum'
+      : newClassLevel.trim() || 'Umum';
+
     const examPayload: Exam = {
       id: `exam_${Date.now()}`,
       title: newTitle.trim(),
       subject: newSubject.trim(),
-      classLevel: newClassLevel.trim() || 'Umum',
+      classLevel: effectiveClassLevel,
       schoolName: newSchoolName.trim() || schoolSettings.schoolName,
       durationMinutes: Math.max(5, Number(newDurationMinutes) || 60),
       kkm: Math.min(100, Math.max(0, Number(newKkm) || 75)),
@@ -237,7 +269,7 @@ export const ExamManager: React.FC<ExamManagerProps> = ({
         {
           count: newAutoMemberCount,
           passwordMode: newAutoPasswordMode,
-          className: examPayload.classLevel,
+          className: effectiveClassLevel,
         }
       );
       generatedCount = createdStudents.length;
@@ -275,7 +307,9 @@ export const ExamManager: React.FC<ExamManagerProps> = ({
       id,
       title: title.trim(),
       subject: subject.trim(),
-      classLevel: classLevel.trim() || 'Umum',
+      classLevel: teacherClass
+        ? activeExam?.classLevel || primaryTeacherClass || 'Umum'
+        : classLevel.trim() || 'Umum',
       schoolName: schoolName.trim() || schoolSettings.schoolName,
       durationMinutes: Math.max(5, Number(durationMinutes) || 60),
       kkm: Math.min(100, Math.max(0, Number(kkm) || 75)),
@@ -353,10 +387,16 @@ export const ExamManager: React.FC<ExamManagerProps> = ({
       )}`;
     const pass = newStuPass.trim() || generateRandomToken(6);
 
+    const targetStudentClass = teacherClass
+      ? teacherClasses.includes(newStuClass.trim())
+        ? newStuClass.trim()
+        : primaryTeacherClass || activeExam.classLevel || 'Umum'
+      : newStuClass.trim() || activeExam.classLevel || 'Umum';
+
     examService.addStudentUser({
       nama: cleanName,
       nisnOrNip: cleanNisn,
-      kelas: newStuClass.trim() || activeExam.classLevel || 'Umum',
+      kelas: targetStudentClass,
       password: pass,
       schoolName: activeExam.schoolName || schoolSettings.schoolName,
       examId: activeExam.id,
@@ -373,10 +413,15 @@ export const ExamManager: React.FC<ExamManagerProps> = ({
 
   const handleGenerateStudents = () => {
     if (!activeExam) return;
+    const targetClass = teacherClass
+      ? teacherClasses.includes(newStuClass.trim())
+        ? newStuClass.trim()
+        : primaryTeacherClass || activeExam.classLevel
+      : activeExam.classLevel;
     const created = examService.generateStudentsForExam(activeExam.id, {
       count: autoGenCount,
       passwordMode: autoGenPassMode,
-      className: activeExam.classLevel,
+      className: targetClass,
     });
     const msg = `${created.length} akun peserta otomatis berhasil dibuat untuk sesi "${activeExam.title}" (Token: ${activeExam.token}).`;
     showStudentFeedback('ok', msg);
@@ -390,16 +435,28 @@ export const ExamManager: React.FC<ExamManagerProps> = ({
     const file = e.target.files?.[0];
     if (!file || !activeExam) return;
     try {
+      const defaultImportClass = teacherClass
+        ? primaryTeacherClass || activeExam.classLevel || 'Umum'
+        : activeExam.classLevel || 'Umum';
       const parsed = await parseMembersFromExcel(
         file,
         activeExam.id,
-        activeExam.classLevel || 'Umum',
+        defaultImportClass,
         activeExam.schoolName || schoolSettings.schoolName
       );
+      const scopedParsed = teacherClass
+        ? parsed.map((stu) => ({
+            ...stu,
+            kelas: matchesTeacherClass(teacherClass, stu.kelas)
+              ? stu.kelas
+              : defaultImportClass,
+          }))
+        : parsed;
       const { added, updated } = examService.bulkImportStudentsForExam(
         activeExam.id,
-        parsed,
-        importReplaceExisting ? 'replace' : 'append'
+        scopedParsed,
+        importReplaceExisting ? 'replace' : 'append',
+        teacherClass
       );
       const msg = `Impor anggota selesai untuk sesi "${activeExam.title}": ${added} peserta ditambahkan, ${updated} diperbarui.`;
       showStudentFeedback('ok', msg);
@@ -478,7 +535,13 @@ export const ExamManager: React.FC<ExamManagerProps> = ({
               exams.map((ex) => {
                 const selected = ex.id === activeExam?.id;
                 const qCount = examService.getQuestionsByExam(ex.id).length;
-                const sCount = examService.getStudentsByExam(ex.id).length;
+                const allExStudents = examService.getStudentsByExam(ex.id);
+                const sCount = teacherClass
+                  ? allExStudents.filter((s) =>
+                      matchesTeacherClass(teacherClass, s.kelas)
+                    ).length
+                  : allExStudents.length;
+                const allowDelete = canDeleteExam(ex);
                 return (
                   <div
                     key={ex.id}
@@ -509,18 +572,20 @@ export const ExamManager: React.FC<ExamManagerProps> = ({
                         >
                           {ex.isActive ? 'Aktif' : 'Nonaktif'}
                         </span>
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setExamToDelete(ex);
-                          }}
-                          className="p-1.5 rounded-md text-slate-400 hover:text-red-700 hover:bg-red-50 transition-colors cursor-pointer"
-                          title={`Hapus sesi ${ex.title}`}
-                          aria-label={`Hapus sesi ${ex.title}`}
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
+                        {allowDelete && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setExamToDelete(ex);
+                            }}
+                            className="p-1.5 rounded-md text-slate-400 hover:text-red-700 hover:bg-red-50 transition-colors cursor-pointer"
+                            title={`Hapus sesi ${ex.title}`}
+                            aria-label={`Hapus sesi ${ex.title}`}
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
                       </div>
                     </div>
                     <div className="mt-1.5 text-xs text-slate-500 flex flex-wrap items-center gap-2">
@@ -684,9 +749,12 @@ export const ExamManager: React.FC<ExamManagerProps> = ({
             <input
               type="text"
               value={classLevel}
+              readOnly={Boolean(teacherClass)}
               onChange={(e) => setClassLevel(e.target.value)}
               placeholder="Contoh: XII IPA"
-              className="w-full px-3.5 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+              className={`w-full px-3.5 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600 ${
+                teacherClass ? 'bg-slate-100 text-slate-600 cursor-not-allowed' : ''
+              }`}
             />
           </div>
 
@@ -809,7 +877,7 @@ export const ExamManager: React.FC<ExamManagerProps> = ({
         </div>
 
         <div className="mt-5 flex flex-wrap items-center justify-between gap-3">
-          {activeExam ? (
+          {activeExam && canDeleteExam(activeExam) ? (
             <button
               type="button"
               onClick={() => setExamToDelete(activeExam)}
@@ -819,7 +887,11 @@ export const ExamManager: React.FC<ExamManagerProps> = ({
               <span>Hapus Sesi Ini</span>
             </button>
           ) : (
-            <div />
+            <div className="text-xs text-slate-500">
+              {activeExam && teacherClass
+                ? 'Sesi gabungan lintas kelas hanya dapat dihapus oleh Proktor.'
+                : ''}
+            </div>
           )}
           <button
             type="submit"
@@ -956,13 +1028,32 @@ export const ExamManager: React.FC<ExamManagerProps> = ({
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
                   Tingkat / Kelas
                 </label>
-                <input
-                  type="text"
-                  value={newClassLevel}
-                  onChange={(e) => setNewClassLevel(e.target.value)}
-                  placeholder="Contoh: XI IPA 1"
-                  className="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
-                />
+                {teacherClass && teacherClasses.length > 1 ? (
+                  <select
+                    value={newClassLevel}
+                    onChange={(e) => setNewClassLevel(e.target.value)}
+                    className="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  >
+                    {teacherClasses.map((cls) => (
+                      <option key={cls} value={cls}>
+                        {cls}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <input
+                    type="text"
+                    value={newClassLevel}
+                    readOnly={Boolean(teacherClass)}
+                    onChange={(e) => setNewClassLevel(e.target.value)}
+                    placeholder="Contoh: XI IPA 1"
+                    className={`w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600 ${
+                      teacherClass
+                        ? 'bg-slate-100 text-slate-600 cursor-not-allowed'
+                        : ''
+                    }`}
+                  />
+                )}
               </div>
 
               <div className="md:col-span-2">
@@ -1213,7 +1304,7 @@ export const ExamManager: React.FC<ExamManagerProps> = ({
               onClick={() =>
                 downloadMemberTemplateExcel(
                   activeExam?.title,
-                  activeExam?.classLevel
+                  teacherClass ? primaryTeacherClass : activeExam?.classLevel
                 )
               }
               className="px-3 py-2 rounded-lg border border-slate-300 hover:bg-slate-50 text-xs font-semibold text-slate-800 inline-flex items-center gap-1.5 cursor-pointer"
@@ -1350,13 +1441,30 @@ export const ExamManager: React.FC<ExamManagerProps> = ({
             placeholder="Nama Lengkap Siswa"
             className="sm:col-span-2 px-3 py-2 text-sm border border-slate-300 rounded-lg"
           />
-          <input
-            type="text"
-            value={newStuClass}
-            onChange={(e) => setNewStuClass(e.target.value)}
-            placeholder="Kelas"
-            className="px-3 py-2 text-sm border border-slate-300 rounded-lg"
-          />
+          {teacherClass && teacherClasses.length > 1 ? (
+            <select
+              value={newStuClass}
+              onChange={(e) => setNewStuClass(e.target.value)}
+              className="px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white"
+            >
+              {teacherClasses.map((cls) => (
+                <option key={cls} value={cls}>
+                  {cls}
+                </option>
+              ))}
+            </select>
+          ) : (
+            <input
+              type="text"
+              value={newStuClass}
+              readOnly={Boolean(teacherClass)}
+              onChange={(e) => setNewStuClass(e.target.value)}
+              placeholder="Kelas"
+              className={`px-3 py-2 text-sm border border-slate-300 rounded-lg ${
+                teacherClass ? 'bg-slate-100 text-slate-600 cursor-not-allowed' : ''
+              }`}
+            />
+          )}
           <input
             type="text"
             value={newStuPass}

@@ -24,6 +24,7 @@ import {
   mapUserToLegacyRow,
   mapUserToRow,
 } from './supabaseClient';
+import { matchesTeacherClass } from '../utils/roleAccess';
 import type {
   CheatEventType,
   CheatLog,
@@ -66,9 +67,18 @@ const INITIAL_USERS: User[] = [
     id: 'admin_1',
     nisnOrNip: 'PROKTOR01',
     nama: 'Budi Santoso, S.Pd.',
-    kelas: 'Proktor & Guru',
+    kelas: 'Proktor Utama (Semua Kelas)',
     password: 'admin123',
     role: 'admin',
+    schoolName: DEFAULT_SCHOOL,
+  },
+  {
+    id: 'guru_1',
+    nisnOrNip: 'GURU01',
+    nama: 'Ratna Sari, M.Pd.',
+    kelas: 'XII IPA 1',
+    password: 'guru123',
+    role: 'guru',
     schoolName: DEFAULT_SCHOOL,
   },
   {
@@ -801,6 +811,110 @@ class ExamService {
     return { ...target };
   }
 
+  public getGuruUsers(): User[] {
+    return this.getStore().users.filter((u) => u.role === 'guru');
+  }
+
+  public saveGuruUser(payload: {
+    id?: string;
+    nama: string;
+    nisnOrNip: string;
+    kelas: string;
+    password?: string;
+  }): { ok: true; user: User } | { ok: false; error: string } {
+    const nama = payload.nama.trim();
+    const nisnOrNip = payload.nisnOrNip.trim();
+    const kelas = payload.kelas.trim();
+    const cleanPass = (payload.password || '').trim();
+
+    if (!nama || !nisnOrNip || !kelas) {
+      return {
+        ok: false,
+        error: 'Nama Guru, ID/NIP Login, dan Kelas Binaan wajib diisi.',
+      };
+    }
+
+    const store = this.getStore();
+    const duplicateStaff = store.users.find(
+      (u) =>
+        (u.role === 'admin' || u.role === 'guru') &&
+        u.id !== payload.id &&
+        u.nisnOrNip.trim().toLowerCase() === nisnOrNip.toLowerCase()
+    );
+    if (duplicateStaff) {
+      return {
+        ok: false,
+        error: `ID/NIP "${nisnOrNip}" sudah dipakai oleh akun ${
+          duplicateStaff.role === 'admin' ? 'Proktor' : 'Guru'
+        } lain.`,
+      };
+    }
+
+    let savedUser: User;
+    if (payload.id) {
+      const existing = store.users.find(
+        (u) => u.id === payload.id && u.role === 'guru'
+      );
+      if (!existing) {
+        return { ok: false, error: 'Akun Guru tidak ditemukan.' };
+      }
+      existing.nama = nama;
+      existing.nisnOrNip = nisnOrNip;
+      existing.kelas = kelas;
+      if (cleanPass) {
+        existing.password = cleanPass;
+      }
+      savedUser = { ...existing };
+    } else {
+      if (!cleanPass) {
+        return {
+          ok: false,
+          error: 'Kata sandi awal wajib diisi untuk akun Guru baru.',
+        };
+      }
+      savedUser = {
+        id: `guru_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+        nisnOrNip,
+        nama,
+        kelas,
+        password: cleanPass,
+        role: 'guru',
+        schoolName: store.settings?.schoolName || DEFAULT_SCHOOL,
+      };
+      store.users.push(savedUser);
+    }
+
+    saveStore(store);
+
+    const sb = getSupabaseClient();
+    if (sb) {
+      void sb
+        .from('cbt_users')
+        .upsert(mapUserToRow(savedUser))
+        .then(() => {}, () => {});
+    }
+
+    return { ok: true, user: savedUser };
+  }
+
+  public deleteGuruUser(guruId: string): void {
+    const store = this.getStore();
+    store.users = store.users.filter(
+      (u) => !(u.id === guruId && u.role === 'guru')
+    );
+    saveStore(store);
+
+    const sb = getSupabaseClient();
+    if (sb) {
+      void sb
+        .from('cbt_users')
+        .delete()
+        .eq('id', guruId)
+        .eq('role', 'guru')
+        .then(() => {}, () => {});
+    }
+  }
+
   private getLegacyDefaultExamId(store: CbtStoreState): string {
     return (
       store.exams.find((e) => e.id === 'exam_uas_ipa_2026')?.id ||
@@ -846,14 +960,18 @@ class ExamService {
     return this.getStore().users.find((u) => u.role === 'admin');
   }
 
-  public authenticateAdmin(nip: string, password: string): User | null {
+  public authenticateStaff(
+    nip: string,
+    password: string,
+    expectedRole: 'admin' | 'guru' = 'admin'
+  ): User | null {
     const store = this.getStore();
     const cleanNip = nip.trim().toLowerCase();
     const cleanPass = password.trim();
     if (!cleanNip || !cleanPass) return null;
 
-    const admins = store.users.filter((u) => u.role === 'admin');
-    const found = admins.find(
+    const candidates = store.users.filter((u) => u.role === expectedRole);
+    const found = candidates.find(
       (u) =>
         u.nisnOrNip.trim().toLowerCase() === cleanNip &&
         (u.password === password || u.password.trim() === cleanPass)
@@ -861,24 +979,34 @@ class ExamService {
     return found || null;
   }
 
-  public async authenticateAdminWithSync(
+  public authenticateAdmin(nip: string, password: string): User | null {
+    return this.authenticateStaff(nip, password, 'admin');
+  }
+
+  public async authenticateStaffWithSync(
     nip: string,
-    password: string
+    password: string,
+    expectedRole: 'admin' | 'guru'
   ): Promise<
     | { ok: true; user: User }
-    | { ok: false; reason: 'empty' | 'nip_not_found' | 'wrong_password'; error: string }
+    | {
+        ok: false;
+        reason: 'empty' | 'nip_not_found' | 'wrong_password' | 'wrong_role';
+        error: string;
+      }
   > {
+    const roleLabel = expectedRole === 'admin' ? 'Proktor' : 'Guru';
     const cleanNip = nip.trim().toLowerCase();
     const cleanPass = password.trim();
     if (!cleanNip || !cleanPass) {
       return {
         ok: false,
         reason: 'empty',
-        error: 'Masukkan ID Proktor/NIP dan Kata Sandi Administrator.',
+        error: `Masukkan ID/${expectedRole === 'admin' ? 'Proktor' : 'NIP Guru'} dan Kata Sandi ${roleLabel}.`,
       };
     }
 
-    const localMatch = this.authenticateAdmin(nip, password);
+    const localMatch = this.authenticateStaff(nip, password, expectedRole);
     if (localMatch) {
       return { ok: true, user: localMatch };
     }
@@ -889,18 +1017,20 @@ class ExamService {
         const { data, error } = await sb
           .from('cbt_users')
           .select('*')
-          .eq('role', 'admin');
+          .in('role', ['admin', 'guru']);
         if (!error && Array.isArray(data) && data.length > 0) {
-          const remoteAdmins = data.map((r) =>
+          const remoteStaff = data.map((r) =>
             mapRowToUser(r as Record<string, unknown>)
           );
           const store = this.getStore();
-          const nonAdmins = store.users.filter((u) => u.role !== 'admin');
-          store.users = [...remoteAdmins, ...nonAdmins];
+          const students = store.users.filter((u) => u.role === 'student');
+          const merged = ensureAdminInUsers([...remoteStaff, ...students]).users;
+          store.users = merged;
           saveStore(store);
 
-          const remoteMatch = remoteAdmins.find(
+          const remoteMatch = remoteStaff.find(
             (u) =>
+              u.role === expectedRole &&
               u.nisnOrNip.trim().toLowerCase() === cleanNip &&
               (u.password === password || u.password.trim() === cleanPass)
           );
@@ -914,26 +1044,59 @@ class ExamService {
     }
 
     const store = this.getStore();
-    const admins = store.users.filter((u) => u.role === 'admin');
-    const nipExists = admins.some(
+    const matchingRoleUsers = store.users.filter((u) => u.role === expectedRole);
+    const nipInRole = matchingRoleUsers.some(
       (u) => u.nisnOrNip.trim().toLowerCase() === cleanNip
     );
 
-    if (!nipExists) {
+    if (!nipInRole) {
+      const otherRoleUser = store.users.find(
+        (u) =>
+          (u.role === 'admin' || u.role === 'guru') &&
+          u.role !== expectedRole &&
+          u.nisnOrNip.trim().toLowerCase() === cleanNip
+      );
+      if (otherRoleUser) {
+        const actualPortal =
+          otherRoleUser.role === 'admin' ? 'Portal Proktor' : 'Portal Guru';
+        return {
+          ok: false,
+          reason: 'wrong_role',
+          error: `Akun "${otherRoleUser.nisnOrNip}" terdaftar sebagai ${
+            otherRoleUser.role === 'admin' ? 'Proktor' : 'Guru'
+          }. Silakan pilih tab ${actualPortal} untuk masuk.`,
+        };
+      }
+
       return {
         ok: false,
         reason: 'nip_not_found',
         error:
-          'ID Proktor/NIP tidak ditemukan. Gunakan ID Proktor yang terdaftar (bawaan: PROKTOR01).',
+          expectedRole === 'admin'
+            ? 'ID Proktor/NIP tidak ditemukan. Pastikan Anda masuk menggunakan akun Proktor yang terdaftar.'
+            : 'ID/NIP Guru tidak ditemukan. Hubungi Proktor untuk mendaftarkan akun Guru dan kelas binaan Anda.',
       };
     }
 
     return {
       ok: false,
       reason: 'wrong_password',
-      error:
-        'Kata sandi Proktor tidak sesuai. Periksa huruf besar/kecil atau kata sandi terbaru yang pernah disimpan.',
+      error: `Kata sandi ${roleLabel} tidak sesuai. Periksa huruf besar/kecil atau kata sandi terbaru yang tersimpan.`,
     };
+  }
+
+  public async authenticateAdminWithSync(
+    nip: string,
+    password: string
+  ): Promise<
+    | { ok: true; user: User }
+    | {
+        ok: false;
+        reason: 'empty' | 'nip_not_found' | 'wrong_password' | 'wrong_role';
+        error: string;
+      }
+  > {
+    return this.authenticateStaffWithSync(nip, password, 'admin');
   }
 
   public findStudentByFullName(
@@ -1691,7 +1854,10 @@ class ExamService {
     return true;
   }
 
-  public resetAllViolationsForExam(examId: string): number {
+  public resetAllViolationsForExam(
+    examId: string,
+    allowedStudentIds?: Set<string>
+  ): number {
     const store = this.getStore();
     const exam = store.exams.find((e) => e.id === examId);
     const durationMs = (exam?.durationMinutes || 90) * 60 * 1000;
@@ -1700,6 +1866,7 @@ class ExamService {
 
     for (const sub of store.submissions) {
       if (sub.examId !== examId) continue;
+      if (allowedStudentIds && !allowedStudentIds.has(sub.studentId)) continue;
       if (sub.violationCount > 0 || sub.status === 'force_submitted') {
         sub.violationCount = 0;
         sub.deviceSessionId = '';
@@ -1947,7 +2114,8 @@ class ExamService {
   public bulkImportStudentsForExam(
     examId: string,
     importedUsers: User[],
-    mode: 'append' | 'replace' = 'append'
+    mode: 'append' | 'replace' = 'append',
+    teacherClass?: string
   ): { added: number; updated: number } {
     const store = this.getStore();
     const legacyId = this.getLegacyDefaultExamId(store);
@@ -1958,7 +2126,8 @@ class ExamService {
         .filter(
           (u) =>
             u.role === 'student' &&
-            (u.examId === examId || (!u.examId && examId === legacyId))
+            (u.examId === examId || (!u.examId && examId === legacyId)) &&
+            (!teacherClass || matchesTeacherClass(teacherClass, u.kelas))
         )
         .map((u) => u.id);
       store.users = store.users.filter((u) => !removedIds.includes(u.id));
@@ -2158,6 +2327,7 @@ class ExamService {
           ' — Tabel CBT belum dibuat di proyek Supabase ini. Buka tab "Cetak Biru & Skema SQL", salin seluruh skrip SQL, jalankan di menu SQL Editor Supabase (Run), lalu coba Push lagi.';
       } else if (
         lower.includes('cbt_users_nisn_or_nip_key') ||
+        lower.includes('cbt_users_role_check') ||
         lower.includes('cbt_questions_type_check') ||
         lower.includes('exam_id') ||
         lower.includes('column')
