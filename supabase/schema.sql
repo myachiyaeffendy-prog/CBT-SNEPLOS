@@ -67,7 +67,7 @@ CREATE TABLE IF NOT EXISTS public.cbt_questions (
   id TEXT PRIMARY KEY,
   exam_id TEXT NOT NULL REFERENCES public.cbt_exams (id) ON DELETE CASCADE,
   order_index INTEGER NOT NULL DEFAULT 1,
-  type TEXT NOT NULL CHECK (type IN ('pg', 'pg_kompleks', 'benar_salah', 'esai')),
+  type TEXT NOT NULL CHECK (type IN ('pg', 'pg_kompleks', 'benar_salah', 'menjodohkan', 'esai')),
   prompt TEXT NOT NULL,
   image_url TEXT,
   options JSONB NOT NULL DEFAULT '[]'::jsonb,
@@ -77,6 +77,10 @@ CREATE TABLE IF NOT EXISTS public.cbt_questions (
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+ALTER TABLE public.cbt_questions DROP CONSTRAINT IF EXISTS cbt_questions_type_check;
+ALTER TABLE public.cbt_questions ADD CONSTRAINT cbt_questions_type_check
+  CHECK (type IN ('pg', 'pg_kompleks', 'benar_salah', 'menjodohkan', 'esai'));
 
 CREATE INDEX IF NOT EXISTS idx_cbt_questions_exam_order ON public.cbt_questions (exam_id, order_index);
 

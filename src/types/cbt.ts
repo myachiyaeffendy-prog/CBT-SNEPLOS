@@ -1,6 +1,11 @@
 export type UserRole = 'admin' | 'student';
 
-export type QuestionType = 'pg' | 'pg_kompleks' | 'benar_salah' | 'esai';
+export type QuestionType =
+  | 'pg'
+  | 'pg_kompleks'
+  | 'benar_salah'
+  | 'menjodohkan'
+  | 'esai';
 
 export type AntiCheatPolicy = 'strict_auto_submit' | 'log_only';
 

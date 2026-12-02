@@ -28,6 +28,14 @@ function normalizeQuestionType(raw?: string): QuestionType {
   if (val === 'benar_salah' || val === 'benar/salah' || val === 'bs') {
     return 'benar_salah';
   }
+  if (
+    val === 'menjodohkan' ||
+    val === 'jodohkan' ||
+    val === 'matching' ||
+    val === 'pasangan'
+  ) {
+    return 'menjodohkan';
+  }
   if (val === 'esai' || val === 'essai' || val === 'isian') {
     return 'esai';
   }
@@ -71,6 +79,17 @@ export function downloadQuestionTemplateExcel(): void {
       Opsi_E: '',
       Kunci_Jawaban: 'BENAR',
       Bobot_Poin: 10,
+    },
+    {
+      Tipe: 'menjodohkan',
+      Pertanyaan: 'Pasangkan senyawa kimia di sebelah kiri dengan nama yang tepat di sebelah kanan:',
+      Opsi_A: '$H_2O$ => Air',
+      Opsi_B: '$NaCl$ => Garam dapur',
+      Opsi_C: '$CO_2$ => Karbon dioksida',
+      Opsi_D: '$O_2$ => Gas oksigen',
+      Opsi_E: '',
+      Kunci_Jawaban: 'otomatis',
+      Bobot_Poin: 15,
     },
     {
       Tipe: 'esai',
@@ -166,6 +185,45 @@ export async function parseQuestionsFromExcel(
         { id: 'SALAH', text: String(row.Opsi_B || 'Salah').trim() || 'Salah' },
       ];
       correctAnswer = rawKey.toUpperCase().startsWith('S') ? 'SALAH' : 'BENAR';
+    } else if (type === 'menjodohkan') {
+      const pairCandidates = [
+        row.Opsi_A,
+        row.Opsi_B,
+        row.Opsi_C,
+        row.Opsi_D,
+        row.Opsi_E,
+      ]
+        .map((v) => String(v || '').trim())
+        .filter(Boolean);
+
+      const leftOpts: Question['options'] = [];
+      const rightOpts: Question['options'] = [];
+      const pairs: string[] = [];
+
+      pairCandidates.forEach((cell, pairIdx) => {
+        const parts = cell.split(/\s*(?:=>|::|\||↔|<->)\s*/);
+        const leftText = (parts[0] || '').trim();
+        const rightText = (parts.slice(1).join(' ') || '').trim();
+        if (leftText && rightText) {
+          const lId = `L${leftOpts.length + 1}`;
+          const rId = `R${rightOpts.length + 1}`;
+          leftOpts.push({ id: lId, text: leftText });
+          rightOpts.push({ id: rId, text: rightText });
+          pairs.push(`${lId}:${rId}`);
+        } else if (leftText && !rightText && pairIdx >= 0) {
+          // Jika hanya berisi pengecoh kanan dengan awalan "PENGECOH:"
+          const cleanDist = leftText.replace(/^pengecoh\s*:\s*/i, '').trim();
+          if (cleanDist) {
+            rightOpts.push({
+              id: `R${rightOpts.length + 1}`,
+              text: cleanDist,
+            });
+          }
+        }
+      });
+
+      options = [...leftOpts, ...rightOpts];
+      correctAnswer = pairs;
     } else {
       options = [];
       correctAnswer = rawKey;

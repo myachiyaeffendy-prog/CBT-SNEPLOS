@@ -9,6 +9,7 @@ import {
   Check,
   Sigma,
   X,
+  ArrowLeftRight,
 } from 'lucide-react';
 import { examService } from '../../services/examService';
 import { QUICK_MATH_SYMBOLS } from '../../utils/mathParser';
@@ -36,6 +37,17 @@ const DEFAULT_PG_OPTIONS: QuestionOption[] = [
   { id: 'E', text: '' },
 ];
 
+const DEFAULT_MATCH_PAIRS = () => [
+  { left: '', right: '' },
+  { left: '', right: '' },
+  { left: '', right: '' },
+];
+
+type ActiveTargetField =
+  | 'prompt'
+  | number
+  | { side: 'left' | 'right' | 'distractor'; index: number };
+
 export const SoalEditor: React.FC<SoalEditorProps> = ({
   examId,
   exams,
@@ -53,14 +65,17 @@ export const SoalEditor: React.FC<SoalEditorProps> = ({
   const [correctSingle, setCorrectSingle] = useState<string>('A');
   const [correctComplex, setCorrectComplex] = useState<string[]>(['A']);
   const [correctEssayKeywords, setCorrectEssayKeywords] = useState('');
+  const [matchPairs, setMatchPairs] = useState<
+    Array<{ left: string; right: string }>
+  >(DEFAULT_MATCH_PAIRS);
+  const [matchDistractors, setMatchDistractors] = useState<string[]>([]);
   const [points, setPoints] = useState<number>(10);
 
   const [mathCategory, setMathCategory] = useState<
     'matematika' | 'fisika' | 'kimia'
   >('matematika');
-  const [activeTargetField, setActiveTargetField] = useState<
-    'prompt' | number
-  >('prompt');
+  const [activeTargetField, setActiveTargetField] =
+    useState<ActiveTargetField>('prompt');
   const [statusMessage, setStatusMessage] = useState<{
     kind: 'ok' | 'err';
     text: string;
@@ -80,6 +95,8 @@ export const SoalEditor: React.FC<SoalEditorProps> = ({
     setCorrectSingle('A');
     setCorrectComplex(['A']);
     setCorrectEssayKeywords('');
+    setMatchPairs(DEFAULT_MATCH_PAIRS());
+    setMatchDistractors([]);
     setPoints(10);
   };
 
@@ -107,6 +124,33 @@ export const SoalEditor: React.FC<SoalEditorProps> = ({
       }
     } else if (q.type === 'benar_salah') {
       setCorrectSingle(String(q.correctAnswer || 'BENAR'));
+    } else if (q.type === 'menjodohkan') {
+      const leftOpts = q.options.filter((o) => o.id.startsWith('L'));
+      const rightOpts = q.options.filter((o) => o.id.startsWith('R'));
+      const rightMap = new Map(rightOpts.map((r) => [r.id, r.text]));
+      const pairKeyMap = new Map<string, string>();
+      if (Array.isArray(q.correctAnswer)) {
+        for (const pair of q.correctAnswer) {
+          const [lId, rId] = String(pair).split(':');
+          if (lId && rId) pairKeyMap.set(lId, rId);
+        }
+      }
+
+      const usedRightIds = new Set<string>();
+      const loadedPairs = leftOpts.map((l) => {
+        const rId = pairKeyMap.get(l.id);
+        if (rId) usedRightIds.add(rId);
+        return {
+          left: l.text,
+          right: rId ? rightMap.get(rId) || '' : '',
+        };
+      });
+      const extras = rightOpts
+        .filter((r) => !usedRightIds.has(r.id))
+        .map((r) => r.text);
+
+      setMatchPairs(loadedPairs.length >= 2 ? loadedPairs : DEFAULT_MATCH_PAIRS());
+      setMatchDistractors(extras);
     } else {
       setCorrectEssayKeywords(String(q.correctAnswer || ''));
     }
@@ -135,6 +179,23 @@ export const SoalEditor: React.FC<SoalEditorProps> = ({
           idx === activeTargetField
             ? { ...opt, text: `${opt.text} ${snippet}`.trim() }
             : opt
+        )
+      );
+    } else if (activeTargetField.side === 'distractor') {
+      const targetIdx = activeTargetField.index;
+      setMatchDistractors((prev) =>
+        prev.map((val, idx) =>
+          idx === targetIdx ? `${val} ${snippet}`.trim() : val
+        )
+      );
+    } else {
+      const targetIdx = activeTargetField.index;
+      const side = activeTargetField.side;
+      setMatchPairs((prev) =>
+        prev.map((pair, idx) =>
+          idx === targetIdx
+            ? { ...pair, [side]: `${pair[side]} ${snippet}`.trim() }
+            : pair
         )
       );
     }
@@ -215,6 +276,36 @@ export const SoalEditor: React.FC<SoalEditorProps> = ({
         { id: 'SALAH', text: 'Salah' },
       ];
       finalCorrect = correctSingle === 'SALAH' ? 'SALAH' : 'BENAR';
+    } else if (type === 'menjodohkan') {
+      const validPairs = matchPairs
+        .map((p) => ({ left: p.left.trim(), right: p.right.trim() }))
+        .filter((p) => p.left.length > 0 && p.right.length > 0);
+      if (validPairs.length < 2) {
+        setStatusMessage({
+          kind: 'err',
+          text: 'Soal menjodohkan minimal memiliki 2 pasangan pernyataan kiri dan jawaban kanan yang terisi.',
+        });
+        return;
+      }
+
+      const leftOpts: QuestionOption[] = validPairs.map((p, idx) => ({
+        id: `L${idx + 1}`,
+        text: p.left,
+      }));
+      const rightOpts: QuestionOption[] = validPairs.map((p, idx) => ({
+        id: `R${idx + 1}`,
+        text: p.right,
+      }));
+      const extraRights: QuestionOption[] = matchDistractors
+        .map((d) => d.trim())
+        .filter(Boolean)
+        .map((d, idx) => ({
+          id: `R${validPairs.length + idx + 1}`,
+          text: d,
+        }));
+
+      finalOptions = [...leftOpts, ...rightOpts, ...extraRights];
+      finalCorrect = validPairs.map((_, idx) => `L${idx + 1}:R${idx + 1}`);
     } else {
       finalOptions = [];
       finalCorrect = correctEssayKeywords.trim();
@@ -437,7 +528,10 @@ export const SoalEditor: React.FC<SoalEditorProps> = ({
             </label>
             <select
               value={type}
-              onChange={(e) => setType(e.target.value as QuestionType)}
+              onChange={(e) => {
+                setType(e.target.value as QuestionType);
+                setActiveTargetField('prompt');
+              }}
               className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white"
             >
               <option value="pg">Pilihan Ganda (1 Jawaban)</option>
@@ -445,6 +539,9 @@ export const SoalEditor: React.FC<SoalEditorProps> = ({
                 Pilihan Ganda Kompleks (Multi Jawaban)
               </option>
               <option value="benar_salah">Benar / Salah</option>
+              <option value="menjodohkan">
+                Menjodohkan (Pasangan Kiri – Kanan)
+              </option>
               <option value="esai">Esai Singkat</option>
             </select>
           </div>
@@ -491,7 +588,13 @@ export const SoalEditor: React.FC<SoalEditorProps> = ({
                 Quick Math Toolbar (Sisipkan ke:{' '}
                 {activeTargetField === 'prompt'
                   ? 'Badan Soal'
-                  : `Opsi ${String.fromCharCode(65 + activeTargetField)}`}
+                  : typeof activeTargetField === 'number'
+                    ? `Opsi ${String.fromCharCode(65 + activeTargetField)}`
+                    : activeTargetField.side === 'left'
+                      ? `Pernyataan Kiri #${activeTargetField.index + 1}`
+                      : activeTargetField.side === 'right'
+                        ? `Pasangan Kanan #${activeTargetField.index + 1}`
+                        : `Pengecoh Kanan #${activeTargetField.index + 1}`}
                 )
               </span>
             </div>
@@ -735,6 +838,156 @@ export const SoalEditor: React.FC<SoalEditorProps> = ({
           </div>
         )}
 
+        {type === 'menjodohkan' && (
+          <div className="space-y-4 pt-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <div className="text-xs font-semibold text-slate-800">
+                  Daftar Pasangan Pernyataan Kiri ↔ Jawaban Kanan (Minimal 2 Pasangan)
+                </div>
+                <div className="text-xs text-slate-500 mt-0.5">
+                  Urutan pilihan kanan otomatis diacak oleh sistem saat ditampilkan ke siswa. Mendukung rumus <code className="font-mono">$LaTeX$</code>.
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={matchPairs.length >= 10}
+                  onClick={() =>
+                    setMatchPairs((prev) => [...prev, { left: '', right: '' }])
+                  }
+                  className="px-3 py-1.5 rounded-lg border border-blue-200 bg-blue-50 hover:bg-blue-100 disabled:opacity-40 text-xs font-semibold text-blue-800 inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Tambah Pasangan</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={matchDistractors.length >= 4}
+                  onClick={() => setMatchDistractors((prev) => [...prev, ''])}
+                  className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-40 text-xs font-semibold text-slate-700 inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Tambah Pengecoh Kanan</span>
+                </button>
+              </div>
+            </div>
+
+            <div className="space-y-2.5">
+              {matchPairs.map((pair, idx) => (
+                <div
+                  key={idx}
+                  className="p-3.5 rounded-xl border border-slate-200 bg-slate-50/50 space-y-2"
+                >
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <span className="w-6 h-6 rounded-md bg-slate-900 text-white font-mono text-xs font-bold flex items-center justify-center shrink-0">
+                      {idx + 1}
+                    </span>
+
+                    <input
+                      type="text"
+                      value={pair.left}
+                      onFocus={() =>
+                        setActiveTargetField({ side: 'left', index: idx })
+                      }
+                      onChange={(e) =>
+                        setMatchPairs((prev) =>
+                          prev.map((p, i) =>
+                            i === idx ? { ...p, left: e.target.value } : p
+                          )
+                        )
+                      }
+                      placeholder={`Pernyataan kiri #${idx + 1} (misal: $H_2O$)`}
+                      className="flex-1 min-w-[200px] px-3 py-1.5 text-sm bg-white border border-slate-300 rounded-lg"
+                    />
+
+                    <ArrowLeftRight className="w-4 h-4 text-emerald-600 shrink-0 hidden sm:block" />
+
+                    <input
+                      type="text"
+                      value={pair.right}
+                      onFocus={() =>
+                        setActiveTargetField({ side: 'right', index: idx })
+                      }
+                      onChange={(e) =>
+                        setMatchPairs((prev) =>
+                          prev.map((p, i) =>
+                            i === idx ? { ...p, right: e.target.value } : p
+                          )
+                        )
+                      }
+                      placeholder={`Pasangan benar kanan #${idx + 1} (misal: Air)`}
+                      className="flex-1 min-w-[200px] px-3 py-1.5 text-sm bg-white border border-emerald-300 rounded-lg"
+                    />
+
+                    {matchPairs.length > 2 && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setMatchPairs((prev) =>
+                            prev.filter((_, i) => i !== idx)
+                          )
+                        }
+                        aria-label={`Hapus pasangan ${idx + 1}`}
+                        className="p-1.5 rounded-md text-slate-400 hover:text-red-700 hover:bg-red-50 cursor-pointer"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    )}
+                  </div>
+
+                  {(pair.left.includes('$') || pair.right.includes('$')) && (
+                    <div className="pl-8.5 flex flex-wrap items-center gap-3 text-xs text-slate-700">
+                      <span className="text-slate-400">Pratinjau:</span>
+                      <MathText text={pair.left || '...'} />
+                      <span className="text-emerald-600 font-bold">↔</span>
+                      <MathText text={pair.right || '...'} />
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+
+            {matchDistractors.length > 0 && (
+              <div className="p-3.5 rounded-xl border border-amber-200 bg-amber-50/40 space-y-2.5">
+                <div className="text-xs font-semibold text-amber-900">
+                  Opsi Pengecoh Kolom Kanan (Opsional — tidak memiliki pasangan di kiri)
+                </div>
+                {matchDistractors.map((dist, dIdx) => (
+                  <div key={dIdx} className="flex items-center gap-2">
+                    <input
+                      type="text"
+                      value={dist}
+                      onFocus={() =>
+                        setActiveTargetField({ side: 'distractor', index: dIdx })
+                      }
+                      onChange={(e) =>
+                        setMatchDistractors((prev) =>
+                          prev.map((v, i) => (i === dIdx ? e.target.value : v))
+                        )
+                      }
+                      placeholder={`Teks pengecoh kanan #${dIdx + 1}`}
+                      className="flex-1 px-3 py-1.5 text-sm bg-white border border-amber-200 rounded-lg"
+                    />
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setMatchDistractors((prev) =>
+                          prev.filter((_, i) => i !== dIdx)
+                        )
+                      }
+                      aria-label={`Hapus pengecoh ${dIdx + 1}`}
+                      className="p-1.5 rounded-md text-slate-400 hover:text-red-700 hover:bg-red-50 cursor-pointer"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
         {type === 'esai' && (
           <div>
             <label className="block text-xs font-semibold text-slate-700 mb-1">
@@ -798,9 +1051,20 @@ export const SoalEditor: React.FC<SoalEditorProps> = ({
                     <span aria-hidden="true">·</span>
                     <span className="font-mono text-emerald-700 font-semibold">
                       Kunci:{' '}
-                      {Array.isArray(q.correctAnswer)
-                        ? q.correctAnswer.join(', ')
-                        : q.correctAnswer}
+                      {q.type === 'menjodohkan' && Array.isArray(q.correctAnswer)
+                        ? q.correctAnswer
+                            .map((pair) => {
+                              const [lId, rId] = String(pair).split(':');
+                              const lText =
+                                q.options.find((o) => o.id === lId)?.text || lId;
+                              const rText =
+                                q.options.find((o) => o.id === rId)?.text || rId;
+                              return `${lText} ↔ ${rText}`;
+                            })
+                            .join(' | ')
+                        : Array.isArray(q.correctAnswer)
+                          ? q.correctAnswer.join(', ')
+                          : q.correctAnswer}
                     </span>
                   </div>
 

@@ -45,7 +45,7 @@
         "id": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "examId": { "type": "string", "maxLength": 64 },
         "orderIndex": { "type": "number" },
-        "type": { "type": "string", "enum": ["pg", "pg_kompleks", "benar_salah", "esai"] },
+        "type": { "type": "string", "enum": ["pg", "pg_kompleks", "benar_salah", "menjodohkan", "esai"] },
         "prompt": { "type": "string", "minLength": 1, "maxLength": 8000 },
         "imageUrl": { "type": "string", "maxLength": 450000 },
         "points": { "type": "number" }

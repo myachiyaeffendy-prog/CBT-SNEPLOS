@@ -620,6 +620,23 @@ export function evaluateSubmissionScore(
           }
         }
       }
+    } else if (q.type === 'menjodohkan') {
+      const expected = Array.isArray(q.correctAnswer)
+        ? q.correctAnswer.map((s) => String(s).trim().toUpperCase()).filter(Boolean)
+        : [];
+      const actualSet = new Set(
+        Array.isArray(ans)
+          ? ans.map((s) => String(s).trim().toUpperCase()).filter(Boolean)
+          : []
+      );
+      if (expected.length > 0) {
+        const matchedCount = expected.filter((pair) => actualSet.has(pair)).length;
+        if (matchedCount === expected.length) {
+          earned += pts;
+        } else if (matchedCount > 0) {
+          earned += (pts * matchedCount) / expected.length;
+        }
+      }
     }
   }
 
@@ -1304,14 +1321,25 @@ class ExamService {
         : rawQuestions;
 
       const optionOrders: Record<string, string[]> = {};
-      if (exam.shuffleOptions) {
-        for (const q of rawQuestions) {
-          if (q.type === 'pg' || q.type === 'pg_kompleks') {
+      for (const q of rawQuestions) {
+        if (q.type === 'menjodohkan') {
+          const rightIds = q.options
+            .filter((o) => o.id.startsWith('R'))
+            .map((o) => o.id);
+          if (rightIds.length > 1) {
             optionOrders[q.id] = seededShuffle(
-              q.options.map((o) => o.id),
+              rightIds,
               `${exam.id}_${user.id}_${q.id}`
             );
           }
+        } else if (
+          exam.shuffleOptions &&
+          (q.type === 'pg' || q.type === 'pg_kompleks')
+        ) {
+          optionOrders[q.id] = seededShuffle(
+            q.options.map((o) => o.id),
+            `${exam.id}_${user.id}_${q.id}`
+          );
         }
       }
 
@@ -1365,7 +1393,22 @@ class ExamService {
     for (const qId of existing.questionOrder) {
       const q = qMap.get(qId);
       if (q) {
-        if (existing.optionOrders[q.id] && (q.type === 'pg' || q.type === 'pg_kompleks')) {
+        if (existing.optionOrders[q.id] && q.type === 'menjodohkan') {
+          const leftOpts = q.options.filter((o) => o.id.startsWith('L'));
+          const rightMap = new Map(
+            q.options.filter((o) => o.id.startsWith('R')).map((o) => [o.id, o])
+          );
+          const reorderedRight = existing.optionOrders[q.id]
+            .map((oid) => rightMap.get(oid))
+            .filter((o): o is NonNullable<typeof o> => Boolean(o));
+          orderedQuestions.push({
+            ...q,
+            options:
+              reorderedRight.length === rightMap.size
+                ? [...leftOpts, ...reorderedRight]
+                : q.options,
+          });
+        } else if (existing.optionOrders[q.id] && (q.type === 'pg' || q.type === 'pg_kompleks')) {
           const optMap = new Map(q.options.map((o) => [o.id, o]));
           const reorderedOpts = existing.optionOrders[q.id]
             .map((oid) => optMap.get(oid))
@@ -2115,6 +2158,7 @@ class ExamService {
           ' — Tabel CBT belum dibuat di proyek Supabase ini. Buka tab "Cetak Biru & Skema SQL", salin seluruh skrip SQL, jalankan di menu SQL Editor Supabase (Run), lalu coba Push lagi.';
       } else if (
         lower.includes('cbt_users_nisn_or_nip_key') ||
+        lower.includes('cbt_questions_type_check') ||
         lower.includes('exam_id') ||
         lower.includes('column')
       ) {
